@@ -1,0 +1,196 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>米プレラ | 管理者ページ</title>
+  <style>
+    :root{
+      --bg:#fff7e8; --card:#fffef8; --line:#e6cf97; --text:#3b2c18; --sub:#7c6642;
+      --ok:#2f8f4e; --err:#c43b2f; --warn:#8a5400; --shadow:0 16px 40px rgba(89,58,0,.12);
+    }
+    *{box-sizing:border-box}
+    body{margin:0; font-family:"Hiragino Sans","Yu Gothic","Meiryo",system-ui,sans-serif; background:var(--bg); color:var(--text)}
+    .wrap{width:min(1180px,calc(100% - 24px)); margin:24px auto 80px}
+    .card{background:var(--card); border:1px solid var(--line); border-radius:24px; box-shadow:var(--shadow); padding:22px}
+    h1{margin:0 0 8px; font-size:clamp(1.8rem,4vw,2.8rem)}
+    h2{margin:0 0 12px}
+    .small{color:var(--sub); line-height:1.8}
+    .table-wrap{overflow:auto; border:1px solid var(--line); border-radius:18px; background:#fffdf7; margin-top:12px}
+    table{width:100%; border-collapse:collapse; min-width:1100px}
+    th,td{padding:13px 12px; border-bottom:1px solid #efdfb4; text-align:left; vertical-align:top}
+    th{background:#fff2cc}
+    tr:last-child td{border-bottom:none}
+    .empty{text-align:center; color:var(--sub); padding:24px}
+    .time{font-weight:900; white-space:nowrap}
+    .song-title{font-weight:800; display:block; margin-bottom:4px}
+    .url{word-break:break-all; color:#8a5400; font-size:.88rem}
+    .btn{appearance:none; border:none; cursor:pointer; border-radius:999px; padding:10px 14px; font:inherit; font-weight:800; margin-right:6px}
+    .approve{background:#ddf5e5; color:#185b2d; border:1px solid #92d0a6}
+    .reject{background:#ffe2df; color:#8b251d; border:1px solid #e7a29a}
+    .delete{background:#fff1c7; color:#8a5400; border:1px solid #efc75d}
+    .status{min-height:1.3em; margin-top:12px; font-size:.92rem}
+    .ok{color:var(--ok)} .err{color:var(--err)}
+    .badge{display:inline-block; padding:6px 10px; border-radius:999px; font-weight:800; font-size:.84rem}
+    .pending{background:#fff1c7; border:1px solid #efc75d}
+    .approved{background:#ddf5e5; border:1px solid #92d0a6}
+    .rejected{background:#ffe2df; border:1px solid #e7a29a}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="card">
+      <h1>🍚 米プレラ 管理者ページ</h1>
+      <p class="small">
+        ここで仮予約を承認・却下・削除できます。承認されたものだけ一般ページの正式予約リストに表示されます。
+      </p>
+      <p class="small">
+        ※ 今は試作版なので、管理パスワードなどは未実装です。公開前に保護を入れるのがおすすめ。
+      </p>
+      <div id="status" class="status"></div>
+    </section>
+
+    <section class="card" style="margin-top:20px;">
+      <h2>予約一覧</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>状態</th>
+              <th>親</th>
+              <th>時間</th>
+              <th>曲</th>
+              <th>投稿者</th>
+              <th>URL</th>
+              <th>補足</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="adminBody">
+            <tr><td colspan="8" class="empty">まだ予約はありません。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const SUPABASE_URL = "";
+    const SUPABASE_ANON_KEY = "";
+    const TABLE_NAME = "kome_prerush_entries";
+    const localKey = "kome_prerush_entries_local_v2";
+
+    let supabase = null;
+    const sharedMode = !!(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase);
+    if (sharedMode) supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const adminBody = document.getElementById("adminBody");
+    const statusEl = document.getElementById("status");
+
+    function readLocal(){ try { return JSON.parse(localStorage.getItem(localKey) || "[]"); } catch { return []; } }
+    function writeLocal(v){ localStorage.setItem(localKey, JSON.stringify(v)); }
+    function esc(v){
+      return String(v ?? "")
+        .replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
+        .replaceAll('"',"&quot;").replaceAll("'","&#39;");
+    }
+    function setStatus(msg, type=""){ statusEl.textContent = msg; statusEl.className = "status " + type; }
+
+    async function fetchEntries(){
+      if (sharedMode){
+        const { data, error } = await supabase.from(TABLE_NAME).select("*").order("created_at", { ascending:true });
+        if (error) throw error;
+        return data || [];
+      }
+      return readLocal();
+    }
+
+    async function updateStatus(id, newStatus){
+      if (sharedMode){
+        const { error } = await supabase.from(TABLE_NAME).update({ status:newStatus }).eq("id", id);
+        if (error) throw error;
+        return;
+      }
+      const all = readLocal().map(v => v.id === id ? { ...v, status:newStatus } : v);
+      writeLocal(all);
+    }
+
+    async function deleteEntry(id){
+      if (sharedMode){
+        const { error } = await supabase.from(TABLE_NAME).delete().eq("id", id);
+        if (error) throw error;
+        return;
+      }
+      const all = readLocal().filter(v => v.id !== id);
+      writeLocal(all);
+    }
+
+    function badge(status){
+      if (status === "approved") return '<span class="badge approved">正式追加</span>';
+      if (status === "rejected") return '<span class="badge rejected">却下</span>';
+      return '<span class="badge pending">仮予約</span>';
+    }
+
+    async function render(){
+      const all = await fetchEntries();
+      const sorted = all.sort((a,b) => Number(a.parent_slot) - Number(b.parent_slot) || String(a.start_time).localeCompare(String(b.start_time)));
+      adminBody.innerHTML = sorted.length ? sorted.map(v => `
+        <tr>
+          <td>${badge(v.status)}</td>
+          <td class="time">親${esc(v.parent_slot)}</td>
+          <td class="time">${esc(v.start_time)}</td>
+          <td><span class="song-title">${esc(v.title)}</span></td>
+          <td>${esc(v.artist)}</td>
+          <td><a class="url" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${esc(v.url)}</a></td>
+          <td>${esc(v.note) || '—'}</td>
+          <td>
+            <button class="btn approve" data-action="approve" data-id="${esc(v.id)}">承認</button>
+            <button class="btn reject" data-action="reject" data-id="${esc(v.id)}">却下</button>
+            <button class="btn delete" data-action="delete" data-id="${esc(v.id)}">削除</button>
+          </td>
+        </tr>
+      `).join("") : '<tr><td colspan="8" class="empty">まだ予約はありません。</td></tr>';
+
+      document.querySelectorAll("[data-action]").forEach(btn => {
+        btn.addEventListener("click", async (e) => {
+          const id = e.currentTarget.dataset.id;
+          const action = e.currentTarget.dataset.action;
+
+          try{
+            if (action === "approve"){
+              const entries = await fetchEntries();
+              const target = entries.find(v => v.id === id);
+              const conflict = entries.find(v =>
+                v.id !== id &&
+                v.status === "approved" &&
+                Number(v.parent_slot) === Number(target.parent_slot) &&
+                String(v.start_time) === String(target.start_time)
+              );
+              if (conflict){
+                setStatus("同じ親・時間にすでに正式登録があるので承認できません。", "err");
+                return;
+              }
+              await updateStatus(id, "approved");
+              setStatus("承認して正式追加したよ。", "ok");
+            } else if (action === "reject"){
+              await updateStatus(id, "rejected");
+              setStatus("却下したよ。", "ok");
+            } else if (action === "delete"){
+              if (!confirm("この予約を削除する？")) return;
+              await deleteEntry(id);
+              setStatus("削除したよ。", "ok");
+            }
+            await render();
+          }catch(err){
+            setStatus("操作に失敗したよ: " + (err.message || err), "err");
+          }
+        });
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>
